@@ -15,7 +15,7 @@ echo
 echo "[1/2] Updating yt-dlp in virtual environment..."
 if [ -f "venv/bin/activate" ]; then
     source venv/bin/activate
-    pip install --upgrade yt-dlp
+    pip install --upgrade "yt-dlp[default]"
     echo "✓ Virtual environment updated"
 else
     echo "⚠ Virtual environment not found at: $PROJECT_DIR/venv/"

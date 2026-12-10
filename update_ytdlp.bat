@@ -15,7 +15,7 @@ echo.
 echo [1/3] Updating yt-dlp in Windows virtual environment...
 if exist "venv\Scripts\activate.bat" (
     call venv\Scripts\activate.bat
-    pip install --upgrade yt-dlp
+    pip install --upgrade "yt-dlp[default]"
     echo ✓ Windows venv updated
 ) else (
     echo ⚠ Windows venv not found at: %PROJECT_DIR%venv\Scripts\
@@ -24,7 +24,7 @@ if exist "venv\Scripts\activate.bat" (
 echo.
 echo [2/3] Updating yt-dlp in WSL virtual environment...
 if exist "venv\bin\activate" (
-    wsl bash -c "cd '%PROJECT_DIR:\=/%' && cd venv && source bin/activate && pip install --upgrade yt-dlp"
+    wsl bash -c "cd '%PROJECT_DIR:\=/%' && cd venv && source bin/activate && pip install --upgrade 'yt-dlp[default]'"
     if %errorlevel% equ 0 (
         echo ✓ WSL venv updated
     ) else (

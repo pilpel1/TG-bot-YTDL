@@ -65,11 +65,11 @@ if [ -f "$FLAG_FILE" ]; then
     log "Pending yt-dlp update flag found (requested=${REQUESTED_VERSION:-unknown})"
     BEFORE="$(venv/bin/yt-dlp --version 2>/dev/null || echo unknown)"
     log "yt-dlp before pip: $BEFORE"
-    if venv/bin/pip install -U yt-dlp >>"$LOG_FILE" 2>&1; then
+    if venv/bin/pip install -U "yt-dlp[default]" >>"$LOG_FILE" 2>&1; then
         AFTER="$(venv/bin/yt-dlp --version 2>/dev/null || echo unknown)"
         log "yt-dlp pip install succeeded: $BEFORE -> $AFTER"
     else
-        log "ERROR: pip install -U yt-dlp failed; starting bot with existing version ($BEFORE)"
+        log "ERROR: pip install -U yt-dlp[default] failed; starting bot with existing version ($BEFORE)"
     fi
     rm -f "$FLAG_FILE"
     log "Removed pending update flag"
