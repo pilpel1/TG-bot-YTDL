@@ -1,5 +1,6 @@
 python-telegram-bot==20.7
 yt-dlp[default]>=2026.3.13
+bgutil-ytdlp-pot-provider==2.0.2
 requests>=2.31.0
 python-dotenv==1.0.0 
 brotli>=1.0.9 
