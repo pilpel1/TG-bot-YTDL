@@ -4,7 +4,13 @@ import telegram
 from pathlib import Path
 from logger_setup import logger, log_download, format_requester_for_log
 from user_settings import remember_chat
-from config import DOWNLOADS_DIR, MAX_FILE_SIZE, FACEBOOK_COOKIES_FILE
+from config import (
+    DOWNLOADS_DIR,
+    MAX_FILE_SIZE,
+    FACEBOOK_COOKIES_FILE,
+    YOUTUBE_BOT_CHECK_RETRY_ATTEMPTS,
+    YOUTUBE_BOT_CHECK_RETRY_DELAYS,
+)
 from download_cache import get_cached_file, save_cached_file, delete_cached_file
 from cache_metadata_backfill import fetch_video_metadata
 from utils import (
@@ -205,6 +211,39 @@ def build_youtube_video_fallback_formats(requested_height):
             deduped_formats.append(fallback_format)
 
     return deduped_formats
+
+
+_YOUTUBE_BOT_CHECK_NEEDLE = "sign in to confirm you're not a bot"
+
+
+def is_youtube_bot_check_error(error):
+    """True אם yt-dlp נכשל בגלל בדיקת בוט זמנית של יוטיוב."""
+    text = str(error).lower().replace('\u2019', "'").replace('\u2018', "'")
+    return _YOUTUBE_BOT_CHECK_NEEDLE in text
+
+
+async def call_with_youtube_bot_check_retry(operation, *, operation_name='yt-dlp'):
+    """מריץ פעולת yt-dlp. רק שגיאת bot-check של יוטיוב מרוטרת; שאר השגיאות נזרקות מיד."""
+    attempts = YOUTUBE_BOT_CHECK_RETRY_ATTEMPTS
+    delays = YOUTUBE_BOT_CHECK_RETRY_DELAYS or (5,)
+
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation()
+        except Exception as error:
+            if not is_youtube_bot_check_error(error) or attempt >= attempts:
+                raise
+            delay = delays[min(attempt - 1, len(delays) - 1)]
+            logger.warning(
+                "YouTube bot-check on %s (attempt %s/%s); retrying in %ss: %s",
+                operation_name,
+                attempt,
+                attempts,
+                delay,
+                error,
+            )
+            await asyncio.sleep(delay)
+
 
 async def download_playlist(context, status_message, url, download_mode, quality, playlist_info=None,
                              playlist_limit=None, should_cancel=None):
@@ -747,8 +786,14 @@ async def download_with_quality(context, status_message, url, download_mode, qua
 
         preflight_info = None
         try:
-            with yt_dlp.YoutubeDL(preflight_opts) as ydl_preflight:
-                preflight_info = ydl_preflight.extract_info(url, download=False)
+            def _extract_preflight_info():
+                with yt_dlp.YoutubeDL(preflight_opts) as ydl_preflight:
+                    return ydl_preflight.extract_info(url, download=False)
+
+            preflight_info = await call_with_youtube_bot_check_retry(
+                _extract_preflight_info,
+                operation_name='size/info lookup',
+            )
         except Exception as preflight_error:
             logger.warning(f"Could not estimate media size before download: {preflight_error}")
 
@@ -782,7 +827,10 @@ async def download_with_quality(context, status_message, url, download_mode, qua
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             try:
                 # ניסיון ראשון - הורדה ישירה
-                info = ydl.extract_info(url, download=True)
+                info = await call_with_youtube_bot_check_retry(
+                    lambda: ydl.extract_info(url, download=True),
+                    operation_name='download',
+                )
             except yt_dlp.utils.DownloadError as e:
                 error_str = str(e)
                 if any(keyword in error_str for keyword in [

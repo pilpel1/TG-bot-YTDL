@@ -131,6 +131,20 @@ def _env_hour_list(name, default):
     return sorted(hours)
 
 
+def _env_int_list(name, default):
+    """רשימת מספרים שלמים מופרדים בפסיק."""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == '':
+        return list(default)
+    values = []
+    for part in raw.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        values.append(int(part))
+    return values if values else list(default)
+
+
 YTDLP_UPDATE_HOUR = _env_int('YTDLP_UPDATE_HOUR', 1)
 YTDLP_UPDATE_MAX_WAIT_HOURS = _env_float('YTDLP_UPDATE_MAX_WAIT_HOURS', 4)
 YTDLP_UPDATE_TIMEZONE = os.getenv('YTDLP_UPDATE_TIMEZONE', 'Asia/Jerusalem') or 'Asia/Jerusalem'
@@ -153,6 +167,12 @@ CHANNEL_WATCH_NOTIFIED_CAP = _env_int('CHANNEL_WATCH_NOTIFIED_CAP', 200)
 # (כולל הכיבוי הלילי של עדכון yt-dlp).
 LIVE_WAIT_HOURS = _env_int('LIVE_WAIT_HOURS', 48)
 LIVE_WAIT_CHECK_SECONDS = _env_int('LIVE_WAIT_CHECK_SECONDS', 3600)
+
+# Retry כשיוטיוב מחזיר לסירוגין "Sign in to confirm you're not a bot"
+# (לפעמים חולף אחרי כמה שניות מאותו IP). מספר הניסיונות כולל את הראשון.
+# השהיות בשניות בין ניסיונות. לא נוגע בשגיאות אחרות.
+YOUTUBE_BOT_CHECK_RETRY_ATTEMPTS = max(1, _env_int('YOUTUBE_BOT_CHECK_RETRY_ATTEMPTS', 3))
+YOUTUBE_BOT_CHECK_RETRY_DELAYS = _env_int_list('YOUTUBE_BOT_CHECK_RETRY_DELAYS', [5, 10])
 
 # אדמינים לפקודות פנימיות (/status /broadcast /users). ריק = אף אחד.
 # לא לשים בגיט — רק ב-.env
