@@ -178,10 +178,21 @@ YOUTUBE_BOT_CHECK_RETRY_DELAYS = _env_int_list('YOUTUBE_BOT_CHECK_RETRY_DELAYS',
 # לא לשים בגיט — רק ב-.env
 ADMIN_USER_IDS = frozenset(_env_id_list('ADMIN_USER_IDS'))
 
+# סיכום תוכן דרך LLM (OpenAI-compatible). בלי מפתח — הכפתור לא מופיע.
+LLM_BASE_URL = (os.getenv('LLM_BASE_URL') or 'https://inference.freepi.ai/v1').rstrip('/')
+LLM_API_KEY = (os.getenv('LLM_API_KEY') or '').strip()
+LLM_MODEL = os.getenv('LLM_MODEL') or 'deepseek-v4.1-flash'
+LLM_TIMEOUT_SECONDS = max(5, _env_int('LLM_TIMEOUT_SECONDS', 90))
+
+
+def is_llm_enabled():
+    """סיכום דלוק רק כשיש מפתח. המפתח לא מודפס ולא נכתב ללוג."""
+    return bool(LLM_API_KEY)
+
+
 # Version info
-VERSION = "0.14.0"
-CHANGELOG = """🆕 גרסה 0.14.0:
-• לייב שעוד לא עלה — אחרי בחירת אודיו/וידאו נשמרת המתנה (48 שעות, בדיקה כל שעה) ושורדת ריסטארט
-• כשההקלטה עולה ההורדה מתחילה לבד; אם לא — הודעה שקטה
-• /stop מבטל גם המתנה ללייב
-• התקדמות פלייליסט ("הורדתי X מתוך Y") בלי צליל; הסיכום בסוף עם צליל"""
+VERSION = "0.15.0"
+CHANGELOG = """🆕 גרסה 0.15.0:
+• כפתור "סכם 📝" ליד אודיו/וידאו — סיכום קצר בעברית בלי להוריד
+• כתוביות/כתוביות אוטומטיות דרך yt-dlp; בלי תמלול — הודעה ברורה
+• כבוי לגמרי אם אין LLM_API_KEY ב-.env (ההורדה לא משתנה)"""

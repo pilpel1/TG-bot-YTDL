@@ -14,8 +14,9 @@ from config import (
     MAINTENANCE_USER_MESSAGE,
     CHANNEL_WATCH_MAX_PER_USER,
     LIVE_WAIT_HOURS,
+    is_llm_enabled,
 )
-from download_manager import download_with_quality, download_playlist
+from download_manager import download_with_quality, download_playlist, safe_edit_message
 from download_queue import CancellationToken
 from user_settings import (
     get_search_mode,
@@ -867,6 +868,25 @@ async def handle_channel_callback(query, context):
     await query.answer('בחירה לא תקפה')
 
 
+def format_choice_prompt(*, youtube_prefetching=False, youtube_ready=False):
+    """טקסט מסך אודיו/וידאו. שורת הסיכום רק כשהפיצ'ר דלוק."""
+    if youtube_prefetching:
+        prompt = (
+            'מה להוריד לך? נא לבחור\n'
+            '(איכויות הווידאו נבדקות ברקע...)'
+        )
+    elif youtube_ready:
+        prompt = (
+            'מה להוריד לך? נא לבחור\n'
+            '(איכויות הווידאו מוכנות לבחירה.)'
+        )
+    else:
+        prompt = 'מה תרצה להוריד?'
+    if is_llm_enabled():
+        prompt += '\nאפשר גם לסכם את התוכן בלי להוריד.'
+    return prompt
+
+
 async def begin_youtube_download_flow(message, context, url, *, edit_existing=False):
     """מתחיל את זרימת הבחירה (אודיו/וידאו) לקישור יוטיוב."""
     context.user_data['current_url'] = url
@@ -877,10 +897,7 @@ async def begin_youtube_download_flow(message, context, url, *, edit_existing=Fa
     context.user_data.pop('youtube_prefetch_url', None)
     context.user_data.pop('current_quality_index', None)
 
-    prompt = (
-        'מה להוריד לך? נא לבחור\n'
-        '(איכויות הווידאו נבדקות ברקע...)'
-    )
+    prompt = format_choice_prompt(youtube_prefetching=True)
     if edit_existing:
         status_message = await message.edit_text(
             prompt,
@@ -939,7 +956,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         '🤖 עזרה\n\n'
         f'{SUPPORTED_SITES_MESSAGE}\n\n'
         'איך משתמשים:\n'
-        '• שלח קישור — אשאל אודיו/וידאו (וביוטיוב גם איכות)\n'
+        '• שלח קישור — אשאל אודיו/וידאו (וביוטיוב גם איכות)'
+        + ('\n• סכם 📝 — סיכום קצר בעברית מהכתוביות, בלי להוריד' if is_llm_enabled() else '')
+        + '\n'
         f'• לייב שעוד לא עלה — אחרי הבחירה אבדוק {check_interval_he()} עד {LIVE_WAIT_HOURS} שעות, ואוריד כשאפשר\n'
         '• חיפוש לפי שם שיר/אמן — הפעל /search_mode ואז שלח טקסט\n'
         f'• מעקב ערוץ יוטיוב — /channels ({format_watch_schedule_he()}, לא מיידי)\n'
@@ -1022,7 +1041,11 @@ async def ask_format(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if is_youtube:
             await begin_youtube_download_flow(message, context, url)
         else:
-            await message.reply_text('מה תרצה להוריד?', reply_markup=build_format_keyboard(), quote=True)
+            await message.reply_text(
+                format_choice_prompt(),
+                reply_markup=build_format_keyboard(),
+                quote=True,
+            )
         return
 
     # בלי קישור: מצב חיפוש → חיפוש (כולל "תודה עוזי חיטמן")
@@ -1063,17 +1086,86 @@ def build_quality_keyboard(quality_options):
 
 
 def build_format_keyboard():
-    """בונה מקלדת בחירה בסיסית של אודיו/וידאו."""
+    """בונה מקלדת בחירה בסיסית של אודיו/וידאו. סכם רק אם יש מפתח LLM."""
     keyboard = [
         [
             InlineKeyboardButton("אודיו 🎵", callback_data='audio'),
             InlineKeyboardButton("וידאו 🎥", callback_data='video')
         ],
-        [
-            InlineKeyboardButton("❌ ביטול", callback_data='cancel')
-        ],
     ]
+    if is_llm_enabled():
+        keyboard.append([InlineKeyboardButton("סכם 📝", callback_data='summarize')])
+    keyboard.append([InlineKeyboardButton("❌ ביטול", callback_data='cancel')])
     return InlineKeyboardMarkup(keyboard)
+
+
+TELEGRAM_TEXT_LIMIT = 4000
+
+
+def _split_telegram_text(text, limit=TELEGRAM_TEXT_LIMIT):
+    text = text or ''
+    if len(text) <= limit:
+        return [text]
+    parts = []
+    remaining = text
+    while remaining:
+        parts.append(remaining[:limit])
+        remaining = remaining[limit:]
+    return parts
+
+
+async def handle_summarize_click(query, context):
+    """כפתור סכם — ברקע, בלי תור ההורדות, בלי לשבור הורדה."""
+    if not is_llm_enabled():
+        await query.answer()
+        await query.message.edit_text('סיכום כבוי כרגע.')
+        return
+
+    url = context.user_data.get('current_url')
+    if not url:
+        await query.answer()
+        await query.message.edit_text('משהו השתבש, אנא שלח את הקישור שוב.')
+        return
+
+    await query.answer()
+    status_message = await query.message.edit_text('מכין סיכום... ⏳')
+    asyncio.create_task(run_summary_job(status_message, url))
+
+
+async def run_summary_job(status_message, url):
+    """מריץ סיכום ב-thread (yt-dlp + HTTP) ומעדכן את הודעת הסטטוס."""
+    from llm_client import LLMError
+    from summarizer import summarize_url
+
+    loop = asyncio.get_running_loop()
+
+    def progress(text):
+        asyncio.run_coroutine_threadsafe(safe_edit_message(status_message, text), loop)
+
+    try:
+        summary = await loop.run_in_executor(
+            None,
+            lambda: summarize_url(url, progress=progress),
+        )
+        chunks = _split_telegram_text(summary)
+        await safe_edit_message(status_message, chunks[0])
+        for chunk in chunks[1:]:
+            try:
+                await status_message.reply_text(chunk)
+            except Exception as exc:
+                logger.warning(f"Could not send summary continuation: {exc}")
+                break
+    except LLMError as exc:
+        logger.warning('Summary LLM failed: %s', type(exc).__name__)
+        await safe_edit_message(status_message, exc.user_message)
+    except ValueError as exc:
+        await safe_edit_message(status_message, str(exc))
+    except Exception as exc:
+        logger.warning('Summary job failed: %s', type(exc).__name__)
+        await safe_edit_message(
+            status_message,
+            'לא הצלחתי לסכם עכשיו. אפשר לנסות שוב בעוד כמה דקות 😕',
+        )
 
 
 def build_batch_count_keyboard(entries_count=0, is_mix=True):
@@ -1231,8 +1323,7 @@ async def notify_youtube_prefetch_ready(context, url, message, task):
 
     try:
         await message.edit_text(
-            'מה להוריד לך? נא לבחור\n'
-            '(איכויות הווידאו מוכנות לבחירה.)',
+            format_choice_prompt(youtube_ready=True),
             reply_markup=build_format_keyboard()
         )
     except Exception as e:
@@ -1378,6 +1469,10 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if is_maintenance_mode():
         await reply_maintenance(update=update, query=query)
+        return
+
+    if query.data == 'summarize':
+        await handle_summarize_click(query, context)
         return
 
     if query.data.startswith('search_pick_'):

@@ -45,6 +45,7 @@ def test_format_status_idle_and_git():
     assert 'yt-dlp: 2026.1.1' in text
     assert 'תחזוקה: לא' in text
     assert 'לא נקי' not in text
+    assert 'סיכום LLM: כבוי' in text
 
 
 def test_format_status_keeps_full_commit_message():

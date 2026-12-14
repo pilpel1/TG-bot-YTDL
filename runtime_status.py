@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from config import LOCAL_API_AVAILABLE, MAX_FILE_SIZE, VERSION
+from config import LOCAL_API_AVAILABLE, MAX_FILE_SIZE, VERSION, is_llm_enabled
 from logger_setup import logger
 from utils import get_deno_info
 from ytdlp_updater import get_installed_ytdlp_version, is_maintenance_mode
@@ -283,6 +283,7 @@ def format_status_message(
     ytdlp_version: str | None = None,
     docker_status: dict | None = None,
     deno_info: dict | None = None,
+    llm_enabled: bool | None = None,
 ) -> str:
     git_hash = git_info.get('hash')
     subject = (git_info.get('subject') or '').strip()
@@ -316,6 +317,9 @@ def format_status_message(
     deno_line = format_deno_line(deno_info)
     if deno_line:
         lines.append(deno_line)
+    if llm_enabled is None:
+        llm_enabled = is_llm_enabled()
+    lines.append('סיכום LLM: דלוק' if llm_enabled else 'סיכום LLM: כבוי')
     lines.append('תחזוקה: כן ⚠️' if maintenance else 'תחזוקה: לא')
     return '\n'.join(lines)
 
